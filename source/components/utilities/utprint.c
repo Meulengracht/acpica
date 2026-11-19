@@ -667,6 +667,23 @@ vsnprintf (
                 ++Format;
             }
         }
+        else if (*Format == 'z' || *Format == 't' || *Format == 'j')
+        {
+            /*
+             * Vali: the kernel links this vsnprintf, so kernel log lines use
+             * it. Accept the C99 size modifiers z (size_t), t (ptrdiff_t)
+             * and j (intmax_t). A 64-bit type is read like 'll' and a 32-bit
+             * type like a plain int. Without this the conversion is printed
+             * as text and every later argument is read from the wrong slot.
+             * size_t and ptrdiff_t have the width of ACPI_SIZE, and intmax_t
+             * is 64 bits on every Vali target.
+             */
+            if (*Format == 'j' || sizeof (ACPI_SIZE) == sizeof (UINT64))
+            {
+                Qualifier = 'L';
+            }
+            ++Format;
+        }
 
         switch (*Format)
         {
