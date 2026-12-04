@@ -18,7 +18,8 @@
         ACPI_MODULE_NAME    ("utuuid")
 
 
-#if (defined ACPI_ASL_COMPILER || defined ACPI_EXEC_APP || defined ACPI_HELP_APP)
+/* Vali: ACPI_LIBRARY added because the kernel uses AcpiUtConvertStringToUuid for _OSC. */
+#if (defined ACPI_ASL_COMPILER || defined ACPI_EXEC_APP || defined ACPI_HELP_APP || defined ACPI_LIBRARY)
 /*
  * UUID support functions.
  *
