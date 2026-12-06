@@ -171,8 +171,21 @@ typedef struct acpi_os_semaphore_info {
 
 #define ACPI_MACHINE_WIDTH __BITS
 
+// The build defines ACPI_LIBRARY for the local object cache, and acenv.h then
+// also turns on the AML debugger and disassembler. The kernel uses neither,
+// and with them every failing method prints a dump of its locals, arguments
+// and disassembled opcode. Keep both off unless __OSCONFIG_ACPIDEBUG asks for
+// the debugger, which needs the disassembler.
 #ifdef __OSCONFIG_ACPIDEBUG
-#define ACPI_DEBUGGER
+#ifndef ACPI_DEBUGGER
+#define ACPI_DEBUGGER 1
+#endif
+#ifndef ACPI_DISASSEMBLER
+#define ACPI_DISASSEMBLER 1
+#endif
+#else
+#undef ACPI_DEBUGGER
+#undef ACPI_DISASSEMBLER
 #endif
 
 #ifdef __OSCONFIG_ACPIDEBUGMUTEXES

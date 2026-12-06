@@ -55,7 +55,7 @@ static struct AcpiInterruptProxy {
     void*            Context;
 }             AcpiGbl_Interrupts[MAX_NUMBER_ACPI_INTS] = { { 0 } };
 static char   AcpiGbl_OutputBuffer[512]                = { 0 };
-static int    AcpiGbl_OutputIndex                      = 0;
+static size_t AcpiGbl_OutputIndex                      = 0;
 static void*  AcpiGbl_RedirectionTarget                = NULL;
 
 static Semaphore_t            Semaphores[ACPI_OS_MAX_SEMAPHORES]          = { { 0 } };
@@ -707,30 +707,78 @@ AcpiOsPrintf (
  * DESCRIPTION: Formatted output with argument list pointer
  *
  *****************************************************************************/
+// Line prefixes of ACPICA's error reports (AcpiError, AcpiBiosError and
+// AcpiException). Lines that start with one of them are logged as warnings,
+// everything else at debug level. Only the start of the line is compared.
+static const char* const AcpiGbl_ErrorPrefixes[] = {
+    "ACPI Error",
+    "Firmware Error",
+    "ACPI Exception"
+};
+
+// Logs the collected line and empties the line buffer. An empty line is
+// dropped, as it carries no text.
+static void
+__FlushOutputLine(void)
+{
+    if (AcpiGbl_OutputIndex == 0) {
+        return;
+    }
+
+    AcpiGbl_OutputBuffer[AcpiGbl_OutputIndex] = '\0';
+    AcpiGbl_OutputIndex = 0;
+    for (size_t i = 0; i < sizeof(AcpiGbl_ErrorPrefixes) / sizeof(AcpiGbl_ErrorPrefixes[0]); i++) {
+        if (!strncmp(AcpiGbl_OutputBuffer, AcpiGbl_ErrorPrefixes[i], strlen(AcpiGbl_ErrorPrefixes[i]))) {
+            WARNING("%s", &AcpiGbl_OutputBuffer[0]);
+            return;
+        }
+    }
+    DEBUG("%s", &AcpiGbl_OutputBuffer[0]);
+}
+
 void
 AcpiOsVprintf (
     const char              *Format,
     va_list                 Args)
 {
-    char buffer[256];
-    int  bytesFormatted;
-    int  i = 0;
+    char   buffer[sizeof(AcpiGbl_OutputBuffer)];
+    int    bytesFormatted;
+    size_t length;
+    bool   cut = false;
 
-    bytesFormatted = vsnprintf(&buffer[0], sizeof(buffer)-1, Format, Args);
-    buffer[bytesFormatted] = '\0';
+    // ACPICA prints one message in several pieces, so the pieces are collected
+    // in AcpiGbl_OutputBuffer and logged one line at a time. vsnprintf returns
+    // the full length even when it had to cut the text. Text that does not fit
+    // in one buffer is cut, and the cut is marked with "...". A cut text also
+    // ends its line, as its newline may have been cut off.
+    bytesFormatted = vsnprintf(&buffer[0], sizeof(buffer), Format, Args);
+    if (bytesFormatted < 0) {
+        return;
+    }
 
-    // do line buffering, this is a very primitive way of buffering output
-    while (buffer[i]) {
-        if (AcpiGbl_OutputIndex == sizeof(AcpiGbl_OutputBuffer) || buffer[i] == '\n') {
-            DEBUG(&AcpiGbl_OutputBuffer[0]);
-            memset(&AcpiGbl_OutputBuffer[0], 0, sizeof(AcpiGbl_OutputBuffer));
-            AcpiGbl_OutputIndex = 0;
-            if (buffer[i] == '\n') {
-                i++;
-            }
+    length = (size_t)bytesFormatted;
+    if (length >= sizeof(buffer)) {
+        length = sizeof(buffer) - 1;
+        memcpy(&buffer[length - 3], "...", 3);
+        cut = true;
+    }
+
+    for (size_t i = 0; i < length; i++) {
+        if (buffer[i] == '\n') {
+            __FlushOutputLine();
             continue;
         }
-        AcpiGbl_OutputBuffer[AcpiGbl_OutputIndex++] = buffer[i++];
+
+        // A line longer than the buffer is logged in parts. The last byte
+        // is kept for the terminating zero.
+        if (AcpiGbl_OutputIndex == sizeof(AcpiGbl_OutputBuffer) - 1) {
+            __FlushOutputLine();
+        }
+        AcpiGbl_OutputBuffer[AcpiGbl_OutputIndex++] = buffer[i];
+    }
+
+    if (cut) {
+        __FlushOutputLine();
     }
 }
 
