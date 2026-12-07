@@ -38,3 +38,32 @@ target_compile_options(libacpi PRIVATE $<$<STREQUAL:${VALI_ARCH},aarch64>:-mgene
 target_compile_definitions(libacpi PRIVATE -DACPI_LARGE_NAMESPACE_NODE -DACPI_LIBRARY -DLIBC_KERNEL -D__LIBDS_KERNEL__)
 target_include_directories(libacpi PRIVATE ../libds/include ../../kernel/include ../../boot/include ../libddk/include ../libos/include ../libc/include)
 target_include_directories(libacpi PUBLIC source/include)
+
+# libacpi-user: the same ACPICA code built for userspace, with the userspace
+# OS layer (osvaliu*.c) in place of the kernel's (docs/acpi-device-bus-design.md).
+# deviced links it. Until stage A3 deviced only starts the table manager, and
+# the kernel's interpreter is the only one that runs AML.
+file(GLOB SOURCES_VALI_USER source/os_specific/service_layers/osvaliu*.c)
+add_library(libacpi-user
+    ${SOURCES_COMMON}
+    ${SOURCES_VALI_USER}
+    ${SOURCES_DISPATCH}
+    ${SOURCES_EVENTS}
+    ${SOURCES_EXECUTER}
+    ${SOURCES_HARDWARE}
+    ${SOURCES_NAMESPACE}
+    ${SOURCES_PARSER}
+    ${SOURCES_RESOURCES}
+    ${SOURCES_TABLES}
+    ${SOURCES_UTILITIES}
+)
+target_compile_options(libacpi-user PRIVATE -Wno-unused-const-variable)
+
+# Code that includes the ACPICA headers must see the same configuration as
+# the library, so the definitions are public.
+target_compile_definitions(libacpi-user PUBLIC -DACPI_LARGE_NAMESPACE_NODE -DACPI_LIBRARY)
+target_include_directories(libacpi-user PUBLIC source/include source/include/platform)
+
+# The runtime libraries are not linked here, to avoid cyclic dependencies.
+# deviced links them.
+target_include_directories(libacpi-user PRIVATE ../libddk/include ../libos/include ../libc/include)

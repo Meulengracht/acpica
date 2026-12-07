@@ -314,19 +314,19 @@ typedef struct acpi_os_semaphore_info {
 
 #endif
 #define ACPI_FLUSH_CPU_CACHE()
-#if defined(__ia64__) || defined(amd64) || (defined(__x86_64__) && !defined(__ILP32__)) ||\
-    defined(__aarch64__) || defined(__PPC64__) ||\
-    defined(__s390x__)
-#define ACPI_MACHINE_WIDTH          64
-#define COMPILER_DEPENDENT_INT64    long
-#define COMPILER_DEPENDENT_UINT64   unsigned long
-#else
-#define ACPI_MACHINE_WIDTH          32
+
+// Userspace (libacpi-user, the interpreter in deviced). Vali programs use
+// the LLP64 model, where long is 32 bits wide, so the 64-bit types are long
+// long on every architecture. The build defines ACPI_LIBRARY for the local
+// object cache, which also turns on the AML debugger and disassembler in
+// acenv.h. deviced uses neither, so both stay off, as in the kernel.
+#define ACPI_MACHINE_WIDTH          __BITS
 #define COMPILER_DEPENDENT_INT64    long long
 #define COMPILER_DEPENDENT_UINT64   unsigned long long
 #define ACPI_USE_NATIVE_DIVIDE
 #define ACPI_USE_NATIVE_MATH64
-#endif
+#undef ACPI_DEBUGGER
+#undef ACPI_DISASSEMBLER
 
 #ifndef __cdecl
 #define __cdecl

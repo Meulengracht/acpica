@@ -23,7 +23,7 @@
 #include <acevents.h>
 #include <acinterp.h>
 #include <acpiinterface.h>
-#include <arch/acpi.h>
+#include <arch/mmu.h>
 #include <memoryspace.h>
 #include <debug.h>
 
@@ -40,12 +40,12 @@ AcpiOsMapMemory(
     _In_ ACPI_PHYSICAL_ADDRESS physical,
     _In_ ACPI_SIZE             length)
 {
-    size_t       pageSize = GetMemorySpacePageSize();
-    size_t       offset = (size_t)(physical % pageSize);
-    size_t       mappedLength;
-    unsigned int flags;
-    vaddr_t      address;
-    oserr_t      status;
+    size_t                              pageSize = GetMemorySpacePageSize();
+    size_t                              offset = (size_t)(physical % pageSize);
+    size_t                              mappedLength;
+    struct FirmwareMemoryClassification classification;
+    vaddr_t                             address;
+    oserr_t                             status;
 
     // Check both address and size arithmetic before narrowing to paddr_t or
     // rounding. On i386, ACPICA's 64-bit physical address can exceed what the
@@ -64,7 +64,9 @@ AcpiOsMapMemory(
         return NULL;
     }
 
-    status = ArchAcpiGetMappingFlags(physical, mappedLength, &flags);
+    // The kernel's own interpreter may map any class of memory. Only the
+    // cache and device flags are used.
+    status = ArchFirmwareClassifyMemory(physical, mappedLength, &classification);
     if (status != OS_EOK) {
         return NULL;
     }
@@ -77,7 +79,7 @@ AcpiOsMapMemory(
         &(struct MemorySpaceMapOptions) {
             .PhysicalStart = (paddr_t)physical,
             .Length = mappedLength,
-            .Flags = MAPPING_COMMIT | MAPPING_PERSISTENT | flags,
+            .Flags = MAPPING_COMMIT | MAPPING_PERSISTENT | classification.MappingFlags,
             .PlacementFlags = MAPPING_PHYSICAL_CONTIGUOUS | MAPPING_VIRTUAL_GLOBAL
         },
         &address
@@ -125,7 +127,7 @@ AcpiOsUnmapMemory(
  *
  * Used by AcpiOsReadMemory and AcpiOsWriteMemory. The register is mapped
  * through AcpiOsMapMemory, so its cache and device flags come from
- * ArchAcpiGetMappingFlags like every other ACPICA mapping.
+ * ArchFirmwareClassifyMemory like every other ACPICA mapping.
  *
  * @param address The physical address of the register.
  * @param width The access width in bits. Must be 8, 16, 32 or 64.
@@ -290,8 +292,8 @@ AcpiOsWriteMemory(
  * kernel panic. Normal memory allows unaligned accesses.
  *
  * An aligned access costs one compare. For an unaligned access the page or
- * pages the access covers are given to ArchAcpiGetMappingFlags, which is the
- * same question AcpiOsMapMemory asks before mapping them. If the answer has
+ * pages the access covers are given to ArchFirmwareClassifyMemory, which is
+ * the same question AcpiOsMapMemory asks before mapping them. If the answer has
  * MAPPING_DEVICE, the access is refused. In every other case, including a
  * failure of the hook, the default handler runs and returns its own result.
  * No architecture other than AArch64 answers with MAPPING_DEVICE, so this only
@@ -316,12 +318,12 @@ __SystemMemoryHandler(
     _In_    void*                 HandlerContext,
     _In_    void*                 RegionContext)
 {
-    size_t                pageSize = GetMemorySpacePageSize();
-    UINT32                bytes = BitWidth / 8;
-    ACPI_PHYSICAL_ADDRESS first;
-    ACPI_PHYSICAL_ADDRESS last;
-    unsigned int          flags;
-    oserr_t               status;
+    size_t                              pageSize = GetMemorySpacePageSize();
+    UINT32                              bytes = BitWidth / 8;
+    ACPI_PHYSICAL_ADDRESS               first;
+    ACPI_PHYSICAL_ADDRESS               last;
+    struct FirmwareMemoryClassification classification;
+    oserr_t                             status;
 
     // Aligned accesses go straight to the default handler. So does an access
     // that runs past the end of the address space, which the default handler
@@ -344,8 +346,8 @@ __SystemMemoryHandler(
 
     // A failed hook means the default handler will not be able to map the
     // range either, and it then logs and returns its own error.
-    status = ArchAcpiGetMappingFlags(first, (size_t)(last - first) + pageSize, &flags);
-    if (status == OS_EOK && (flags & MAPPING_DEVICE)) {
+    status = ArchFirmwareClassifyMemory(first, (size_t)(last - first) + pageSize, &classification);
+    if (status == OS_EOK && (classification.MappingFlags & MAPPING_DEVICE)) {
         WARNING("ACPI SystemMemory: refused unaligned %u-bit access at 0x%llx (Device memory)",
                 BitWidth, (unsigned long long)Address);
         return AE_AML_ALIGNMENT;
