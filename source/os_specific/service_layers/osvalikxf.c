@@ -567,63 +567,8 @@ AcpiOsWritePort (
     return (AE_OK);
 }
 
-/******************************************************************************
- *
- * FUNCTION:    AcpiOsReadMemory
- *
- * PARAMETERS:  Address             - Physical Memory Address to read
- *              Value               - Where value is placed
- *              Width               - Number of bits (8,16,32, or 64)
- *
- * RETURN:      Value read from physical memory address. Always returned
- *              as a 64-bit integer, regardless of the read width.
- *
- * DESCRIPTION: Read data from a physical memory address
- *
- *****************************************************************************/
-ACPI_STATUS
-AcpiOsReadMemory (
-    ACPI_PHYSICAL_ADDRESS   Address,
-    UINT64                  *Value,
-    UINT32                  Width)
-{
-    ACPI_FUNCTION_NAME(AcpiOsReadMemory);
-    size_t InputValue;
-    if (ReadDirectIo(DeviceIoMemoryBased, Address, DIVUP(Width, 8), &InputValue) != OS_EOK) {
-        ACPI_ERROR((AE_INFO, "Bad width parameter: %X", Width));
-        return (AE_BAD_PARAMETER);
-    }
-    *Value = (UINT64)InputValue;
-    return (AE_OK);
-}
-
-/******************************************************************************
- *
- * FUNCTION:    AcpiOsWriteMemory
- *
- * PARAMETERS:  Address             - Physical Memory Address to write
- *              Value               - Value to write
- *              Width               - Number of bits (8,16,32, or 64)
- *
- * RETURN:      None
- *
- * DESCRIPTION: Write data to a physical memory address
- *
- *****************************************************************************/
-ACPI_STATUS
-AcpiOsWriteMemory (
-    ACPI_PHYSICAL_ADDRESS   Address,
-    UINT64                  Value,
-    UINT32                  Width)
-{
-    ACPI_FUNCTION_NAME(AcpiOsWriteMemory);
-    size_t OutValue = (size_t)Value;
-    if (WriteDirectIo(DeviceIoMemoryBased, Address, DIVUP(Width, 8), OutValue) != OS_EOK) {
-        ACPI_ERROR((AE_INFO, "Bad width parameter: %X", Width));
-        return (AE_BAD_PARAMETER);
-    }
-    return (AE_OK);
-}
+// AcpiOsReadMemory and AcpiOsWriteMemory are in osvalikmem.c, next to the
+// mapper they use.
 
 /******************************************************************************
  *
