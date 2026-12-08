@@ -363,6 +363,10 @@ __SystemMemoryHandler(
     );
 }
 
+#if defined(__OSCONFIG_ACPI_INTERPRETER_KERNEL)
+// Only the kernel's interpreter installs a region handler. In a build where
+// deviced runs AML, the kernel loads no namespace, and acpiinterface.h
+// poisons this name (acpi_interpreter.h).
 ACPI_STATUS
 AcpiOsInstallSystemMemoryHandler(void)
 {
@@ -383,3 +387,4 @@ AcpiOsInstallSystemMemoryHandler(void)
     }
     return AE_OK;
 }
+#endif //__OSCONFIG_ACPI_INTERPRETER_KERNEL

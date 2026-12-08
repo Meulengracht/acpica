@@ -40,7 +40,11 @@
 #include <acpi.h>
 #include <accommon.h>
 
+// PCI configuration access for AML (kernel/acpi/pci-config.c). That file is
+// only built when the kernel runs the AML interpreter.
+#if defined(__OSCONFIG_ACPI_INTERPRETER_KERNEL)
 extern ACPI_STATUS AcpiPciConfig(ACPI_PCI_ID*, UINT32, UINT64*, UINT32, int);
+#endif
 
 /* Definitions
  * - Component Setup */
@@ -591,7 +595,17 @@ AcpiOsReadPciConfiguration (
     UINT64                  *Value,
     UINT32                  Width)
 {
+#if defined(__OSCONFIG_ACPI_INTERPRETER_KERNEL)
     return AcpiPciConfig(PciId, Reg, Value, Width, 0);
+#else
+    // Only AML reads PCI configuration space through this call, and the
+    // kernel runs no AML in this build.
+    *Value = 0;
+    ERROR("AcpiOsReadPciConfiguration: %u:%u:%u.%u register 0x%x: deviced runs AML in this build",
+          PciId->Segment, PciId->Bus, PciId->Device, PciId->Function, Reg);
+    (void)Width;
+    return AE_NOT_IMPLEMENTED;
+#endif
 }
 
 /******************************************************************************
@@ -615,7 +629,17 @@ AcpiOsWritePciConfiguration (
     UINT64                  Value,
     UINT32                  Width)
 {
+#if defined(__OSCONFIG_ACPI_INTERPRETER_KERNEL)
     return AcpiPciConfig(PciId, Reg, &Value, Width, 1);
+#else
+    // Only AML writes PCI configuration space through this call, and the
+    // kernel runs no AML in this build.
+    ERROR("AcpiOsWritePciConfiguration: %u:%u:%u.%u register 0x%x: deviced runs AML in this build",
+          PciId->Segment, PciId->Bus, PciId->Device, PciId->Function, Reg);
+    (void)Value;
+    (void)Width;
+    return AE_NOT_IMPLEMENTED;
+#endif
 }
 
 /******************************************************************************

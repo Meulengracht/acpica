@@ -20,11 +20,14 @@
  * (docs/acpi-device-bus-design.md). osvaliumem.c maps physical memory and
  * osvaliutbl.c finds the tables.
  *
+ * AcpiOsExecute, AcpiOsWaitEventsComplete and PCI configuration space go to
+ * deviced's AML thread and ECAM code (acvaliu.h) in a build where deviced
+ * runs the AML interpreter. In a build where the kernel runs it, they fail
+ * with an error line, as deviced must not run AML there.
+ *
  * Entry points that are not built yet fail with an error line that names
  * the stage that builds them:
  * - Interrupts (the SCI on x86): stage A4.
- * - AcpiOsExecute (notify handlers and GPE methods, the AML thread): stage A3.
- * - PCI configuration space (ECAM from MCFG): stage A3.
  * - AcpiOsEnterSleep: stage A4.
  */
 
@@ -647,7 +650,8 @@ AcpiOsWritePort(
 }
 
 /******************************************************************************
- * Entry points of later stages. Each fails with an error line.
+ * PCI configuration space and deferred work. deviced serves them when it
+ * runs the AML interpreter.
  *****************************************************************************/
 
 ACPI_STATUS
@@ -658,10 +662,14 @@ AcpiOsReadPciConfiguration(
     UINT32       Width)
 {
     *Value = 0;
-    ERROR("AcpiOsReadPciConfiguration: %u:%u:%u.%u register 0x%x: PCI configuration access comes with stage A3",
+#if defined(__OSCONFIG_ACPI_INTERPRETER_DEVICED)
+    return AcpiPciConfig(PciId, Reg, Value, Width, 0);
+#else
+    ERROR("AcpiOsReadPciConfiguration: %u:%u:%u.%u register 0x%x: AML runs in the kernel in this build",
           PciId->Segment, PciId->Bus, PciId->Device, PciId->Function, Reg);
     (void)Width;
     return AE_NOT_IMPLEMENTED;
+#endif
 }
 
 ACPI_STATUS
@@ -671,12 +679,46 @@ AcpiOsWritePciConfiguration(
     UINT64       Value,
     UINT32       Width)
 {
-    ERROR("AcpiOsWritePciConfiguration: %u:%u:%u.%u register 0x%x: PCI configuration access comes with stage A3",
+#if defined(__OSCONFIG_ACPI_INTERPRETER_DEVICED)
+    return AcpiPciConfig(PciId, Reg, &Value, Width, 1);
+#else
+    ERROR("AcpiOsWritePciConfiguration: %u:%u:%u.%u register 0x%x: AML runs in the kernel in this build",
           PciId->Segment, PciId->Bus, PciId->Device, PciId->Function, Reg);
     (void)Value;
     (void)Width;
     return AE_NOT_IMPLEMENTED;
+#endif
 }
+
+ACPI_STATUS
+AcpiOsExecute(
+    ACPI_EXECUTE_TYPE      Type,
+    ACPI_OSD_EXEC_CALLBACK Function,
+    void*                  Context)
+{
+#if defined(__OSCONFIG_ACPI_INTERPRETER_DEVICED)
+    return AcpiAmlQueueWork(Type, Function, Context);
+#else
+    ERROR("AcpiOsExecute: work of type %u: AML runs in the kernel in this build", Type);
+    (void)Function;
+    (void)Context;
+    return AE_NOT_IMPLEMENTED;
+#endif
+}
+
+void
+AcpiOsWaitEventsComplete(void)
+{
+#if defined(__OSCONFIG_ACPI_INTERPRETER_DEVICED)
+    AcpiAmlWaitWork();
+#else
+    // AcpiOsExecute queues nothing in this build, so there is nothing to wait for.
+#endif
+}
+
+/******************************************************************************
+ * Entry points of later stages. Each fails with an error line.
+ *****************************************************************************/
 
 ACPI_STATUS
 AcpiOsInstallInterruptHandler(
@@ -698,24 +740,6 @@ AcpiOsRemoveInterruptHandler(
     (void)InterruptNumber;
     (void)ServiceRoutine;
     return AE_NOT_EXIST;
-}
-
-ACPI_STATUS
-AcpiOsExecute(
-    ACPI_EXECUTE_TYPE      Type,
-    ACPI_OSD_EXEC_CALLBACK Function,
-    void*                  Context)
-{
-    ERROR("AcpiOsExecute: work of type %u: deferred work comes with the AML thread in stage A3", Type);
-    (void)Function;
-    (void)Context;
-    return AE_NOT_IMPLEMENTED;
-}
-
-void
-AcpiOsWaitEventsComplete(void)
-{
-    // AcpiOsExecute queues nothing yet, so there is nothing to wait for.
 }
 
 ACPI_STATUS
