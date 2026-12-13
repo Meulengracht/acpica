@@ -167,7 +167,7 @@ typedef struct acpi_os_semaphore_info {
 
 #if defined(LIBC_KERNEL)
 // The kernel includes the ACPICA headers only for the table layouts. It reads
-// its tables with its own reader (acpi_tables.h) and builds no ACPICA code.
+// its tables with its own reader (firmware/acpi/tables.h) and builds no ACPICA code.
 #define ACPI_USE_NATIVE_DIVIDE
 #define ACPI_USE_NATIVE_MATH64
 
