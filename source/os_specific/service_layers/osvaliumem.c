@@ -18,9 +18,8 @@
  * memory. ACPICA reads the tables and AML reads and writes physical memory
  * through mappings from FirmwareMemoryMap. The kernel picks the memory type
  * of each mapping and refuses RAM it uses itself, so this layer never asks
- * for a type. It does keep the rule of the kernel's layer (osvalikmem.c): no
- * unaligned access to Device memory, as that faults on AArch64. In deviced
- * the fault would stop the service.
+ * for a type. No unaligned access to Device memory is made, as that faults
+ * on AArch64 and would stop deviced.
  */
 
 #include <acpi.h>

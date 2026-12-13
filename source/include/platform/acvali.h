@@ -166,146 +166,27 @@ typedef struct acpi_os_semaphore_info {
 #define ACPI_OS_DEBUG_TIMEOUT 10000
 
 #if defined(LIBC_KERNEL)
+// The kernel includes the ACPICA headers only for the table layouts. It reads
+// its tables with its own reader (acpi_tables.h) and builds no ACPICA code.
 #define ACPI_USE_NATIVE_DIVIDE
 #define ACPI_USE_NATIVE_MATH64
 
 #define ACPI_MACHINE_WIDTH __BITS
-
-// The build defines ACPI_LIBRARY for the local object cache, and acenv.h then
-// also turns on the AML debugger and disassembler. The kernel uses neither,
-// and with them every failing method prints a dump of its locals, arguments
-// and disassembled opcode. Keep both off unless __OSCONFIG_ACPIDEBUG asks for
-// the debugger, which needs the disassembler.
-#ifdef __OSCONFIG_ACPIDEBUG
-#ifndef ACPI_DEBUGGER
-#define ACPI_DEBUGGER 1
-#endif
-#ifndef ACPI_DISASSEMBLER
-#define ACPI_DISASSEMBLER 1
-#endif
-#else
-#undef ACPI_DEBUGGER
-#undef ACPI_DISASSEMBLER
-#endif
-
-#ifdef __OSCONFIG_ACPIDEBUGMUTEXES
-#define ACPI_MUTEX_DEBUG
-#endif
-
-#ifdef __OSCONFIG_REDUCEDHARDWARE
-#define ACPI_REDUCED_HARDWARE 1
-#endif
-
-#if defined(__aarch64__)
-#include <arch/aarch64/cache.h>
-// ACPICA's sleep preparation requires whole-cache maintenance, not just an
-// instruction barrier. This does not supply CPU/device suspend coordination;
-// that remains a prerequisite for enabling ARM64 system sleep.
-#define ACPI_FLUSH_CPU_CACHE() Arm64FlushCpuCaches()
-#else
-#define ACPI_FLUSH_CPU_CACHE()  __asm {WBINVD}
-#endif
-
-#if defined(amd64) || defined(__amd64__)
-#define ACPI_ACQUIRE_GLOBAL_LOCK(FacsPtr, Acq)  __asm \
-{                                                   \
-        __asm mov           rax, 0xFF               \
-        __asm mov           rcx, FacsPtr            \
-        __asm or            rcx, rcx                \
-        __asm jz            exit_acq                \
-        __asm lea           rcx, [rcx + 0x10]		\
-                                                    \
-        __asm acq10:                                \
-        __asm mov           rax, [rcx]              \
-        __asm mov           rdx, rax                \
-        __asm and           rdx, 0xFFFFFFFFFFFFFFFE \
-        __asm bts           rdx, 1                  \
-        __asm adc           rdx, 0                  \
-        __asm lock cmpxchg  qword ptr [rcx], rdx    \
-        __asm jnz           acq10                   \
-                                                    \
-        __asm cmp           dl, 3                   \
-        __asm sbb           rax, rax                \
-                                                    \
-        __asm exit_acq:                             \
-        __asm mov           Acq, al                 \
-}
-#define ACPI_RELEASE_GLOBAL_LOCK(FacsPtr, Pnd) __asm \
-{                                                   \
-        __asm xor           rax, rax                \
-        __asm mov           rcx, FacsPtr            \
-        __asm or            rcx, rcx                \
-        __asm jz            exit_rel                \
-        __asm lea           rcx, [rcx + 0x10]		\
-                                                    \
-        __asm Rel10:                                \
-        __asm mov           rax, [rcx]              \
-        __asm mov           rdx, rax                \
-        __asm and           rdx, 0xFFFFFFFFFFFFFFFC \
-        __asm lock cmpxchg  qword ptr [rcx], rdx    \
-        __asm jnz           Rel10                   \
-                                                    \
-        __asm cmp           dl, 3                   \
-        __asm and           rax, 1                  \
-                                                    \
-        __asm exit_rel:                             \
-        __asm mov           Pnd, al                 \
-}
-#elif defined(i386) || defined(__i386__)
-#define ACPI_ACQUIRE_GLOBAL_LOCK(FacsPtr, Acq)  __asm \
-{                                                   \
-        __asm mov           eax, 0xFF               \
-        __asm mov           ecx, FacsPtr            \
-        __asm or            ecx, ecx                \
-        __asm jz            exit_acq                \
-        __asm lea           ecx, [ecx + 0x10]		\
-                                                    \
-        __asm acq10:                                \
-        __asm mov           eax, [ecx]              \
-        __asm mov           edx, eax                \
-        __asm and           edx, 0xFFFFFFFE         \
-        __asm bts           edx, 1                  \
-        __asm adc           edx, 0                  \
-        __asm lock cmpxchg  dword ptr [ecx], edx    \
-        __asm jnz           acq10                   \
-                                                    \
-        __asm cmp           dl, 3                   \
-        __asm sbb           eax, eax                \
-                                                    \
-        __asm exit_acq:                             \
-        __asm mov           Acq, al                 \
-}
-#define ACPI_RELEASE_GLOBAL_LOCK(FacsPtr, Pnd) __asm \
-{                                                   \
-        __asm xor           eax, eax                \
-        __asm mov           ecx, FacsPtr            \
-        __asm or            ecx, ecx                \
-        __asm jz            exit_rel                \
-        __asm lea           ecx, [ecx + 0x10]		\
-                                                    \
-        __asm Rel10:                                \
-        __asm mov           eax, [ecx]              \
-        __asm mov           edx, eax                \
-        __asm and           edx, 0xFFFFFFFC         \
-        __asm lock cmpxchg  dword ptr [ecx], edx    \
-        __asm jnz           Rel10                   \
-                                                    \
-        __asm cmp           dl, 3                   \
-        __asm and           eax, 1                  \
-                                                    \
-        __asm exit_rel:                             \
-        __asm mov           Pnd, al                 \
-}
-#else
-#define ACPI_ACQUIRE_GLOBAL_LOCK(GLptr, Acq)
-#define ACPI_RELEASE_GLOBAL_LOCK(GLptr, Pnd)
-#endif //PLATFORM
 
 #else
 
 #ifdef ACPI_APPLICATION
 #define ACPI_ACQUIRE_GLOBAL_LOCK(GLptr, Acq)       if (AcpiGbl_GlobalLockPresent) {Acq = 0xFF;} else {Acq = 0;}
 #define ACPI_RELEASE_GLOBAL_LOCK(GLptr, Pnd)       if (AcpiGbl_GlobalLockPresent) {Pnd = 0xFF;} else {Pnd = 0;}
+#elif defined(__i386__) || defined(__amd64__)
+
+// The global lock of the FACS for the interpreter in deviced on x86. The OS
+// layer (osvaliuxf.c) takes and gives it back. Acq is non-zero when the lock
+// was taken, and Pnd when firmware waits for it to be given back.
+unsigned char AcpiOsAcquireGlobalLock(void* Facs);
+unsigned char AcpiOsReleaseGlobalLock(void* Facs);
+#define ACPI_ACQUIRE_GLOBAL_LOCK(FacsPtr, Acq)     ((Acq) = AcpiOsAcquireGlobalLock(FacsPtr))
+#define ACPI_RELEASE_GLOBAL_LOCK(FacsPtr, Pnd)     ((Pnd) = AcpiOsReleaseGlobalLock(FacsPtr))
 #else
 
 #define ACPI_ACQUIRE_GLOBAL_LOCK(GLptr, Acq)
@@ -319,7 +200,7 @@ typedef struct acpi_os_semaphore_info {
 // the LLP64 model, where long is 32 bits wide, so the 64-bit types are long
 // long on every architecture. The build defines ACPI_LIBRARY for the local
 // object cache, which also turns on the AML debugger and disassembler in
-// acenv.h. deviced uses neither, so both stay off, as in the kernel.
+// acenv.h. deviced uses neither, so both stay off.
 #define ACPI_MACHINE_WIDTH          __BITS
 #define COMPILER_DEPENDENT_INT64    long long
 #define COMPILER_DEPENDENT_UINT64   unsigned long long

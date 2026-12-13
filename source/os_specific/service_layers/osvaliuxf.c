@@ -20,15 +20,12 @@
  * (docs/acpi-device-bus-design.md). osvaliumem.c maps physical memory and
  * osvaliutbl.c finds the tables.
  *
- * AcpiOsExecute, AcpiOsWaitEventsComplete and PCI configuration space go to
- * deviced's AML thread and ECAM code (acvaliu.h) in a build where deviced
- * runs the AML interpreter. In a build where the kernel runs it, they fail
- * with an error line, as deviced must not run AML there.
+ * AcpiOsExecute, AcpiOsWaitEventsComplete, PCI configuration space, the
+ * SCI (AcpiOsInstallInterruptHandler) and port accesses to the PM1 and GPE
+ * event blocks go to deviced (acvaliu.h).
  *
- * Entry points that are not built yet fail with an error line that names
- * the stage that builds them:
- * - Interrupts (the SCI on x86): stage A4.
- * - AcpiOsEnterSleep: stage A4.
+ * AcpiOsEnterSleep is not built. The kernel writes the sleep registers
+ * itself, so ACPICA never calls it.
  */
 
 #include <acpi.h>
@@ -619,6 +616,12 @@ AcpiOsReadPort(
     ACPI_STATUS          status;
 
     *Value = 0;
+    // The PM1 and GPE event blocks belong to the SCI, which keeps their
+    // enable registers in step with its fast handler.
+    status = AcpiSciPortAccess(Address, Width, Value, 0);
+    if (status != AE_NOT_FOUND) {
+        return status;
+    }
     status = __PreparePortAccess(Address, Width, &window);
     if (ACPI_FAILURE(status)) {
         return status;
@@ -637,6 +640,11 @@ AcpiOsWritePort(
     ACPI_STATUS          status;
     oserr_t              oserr;
 
+    // See AcpiOsReadPort.
+    status = AcpiSciPortAccess(Address, Width, &Value, 1);
+    if (status != AE_NOT_FOUND) {
+        return status;
+    }
     status = __PreparePortAccess(Address, Width, &window);
     if (ACPI_FAILURE(status)) {
         return status;
@@ -650,8 +658,77 @@ AcpiOsWritePort(
 }
 
 /******************************************************************************
- * PCI configuration space and deferred work. deviced serves them when it
- * runs the AML interpreter.
+ * The global lock of the FACS (x86). ACPICA calls these through
+ * ACPI_ACQUIRE_GLOBAL_LOCK and ACPI_RELEASE_GLOBAL_LOCK (acvali.h).
+ *****************************************************************************/
+
+#if defined(__i386__) || defined(__amd64__)
+// The lock field of the FACS (ACPI 6.5, 5.2.10.1). Bit 1 says the lock is
+// held, bit 0 that the other side waits for it. The FACS is 64-byte
+// aligned, so the field is aligned too.
+#define __GLOBAL_LOCK_PENDING 0x1U
+#define __GLOBAL_LOCK_HELD    0x2U
+
+static UINT32*
+__GlobalLockField(
+    void* Facs)
+{
+    return (UINT32*)((UINT8*)Facs + ACPI_OFFSET(ACPI_TABLE_FACS, GlobalLock));
+}
+
+/**
+ * @brief Tries to take the global lock, as ACPI 6.5, 5.2.10.1 describes and
+ * Linux's __acpi_acquire_global_lock does. When firmware holds the lock, the
+ * pending bit is set, so firmware raises the global lock event (GBL_STS)
+ * when it gives the lock back.
+ *
+ * @return Non-zero when the lock was taken, 0 when it is held and marked
+ *         pending.
+ */
+unsigned char
+AcpiOsAcquireGlobalLock(
+    void* Facs)
+{
+    UINT32* lock = __GlobalLockField(Facs);
+    UINT32  old;
+    UINT32  new;
+
+    old = __atomic_load_n(lock, __ATOMIC_SEQ_CST);
+    do {
+        new = (old & ~(__GLOBAL_LOCK_HELD | __GLOBAL_LOCK_PENDING)) | __GLOBAL_LOCK_HELD;
+        if (old & __GLOBAL_LOCK_HELD) {
+            new |= __GLOBAL_LOCK_PENDING;
+        }
+    } while (!__atomic_compare_exchange_n(lock, &old, new, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
+    return !(old & __GLOBAL_LOCK_HELD);
+}
+
+/**
+ * @brief Gives the global lock back, as Linux's __acpi_release_global_lock
+ * does.
+ *
+ * @return Non-zero when firmware waits for the lock. ACPICA then writes
+ *         GBL_RLS, so firmware gets its event.
+ */
+unsigned char
+AcpiOsReleaseGlobalLock(
+    void* Facs)
+{
+    UINT32* lock = __GlobalLockField(Facs);
+    UINT32  old;
+    UINT32  new;
+
+    old = __atomic_load_n(lock, __ATOMIC_SEQ_CST);
+    do {
+        new = old & ~(__GLOBAL_LOCK_HELD | __GLOBAL_LOCK_PENDING);
+    } while (!__atomic_compare_exchange_n(lock, &old, new, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
+    return (old & __GLOBAL_LOCK_PENDING) != 0;
+}
+#endif
+
+/******************************************************************************
+ * PCI configuration space, deferred work and the SCI. deviced serves them
+ * (acvaliu.h).
  *****************************************************************************/
 
 ACPI_STATUS
@@ -662,14 +739,7 @@ AcpiOsReadPciConfiguration(
     UINT32       Width)
 {
     *Value = 0;
-#if defined(__OSCONFIG_ACPI_INTERPRETER_DEVICED)
     return AcpiPciConfig(PciId, Reg, Value, Width, 0);
-#else
-    ERROR("AcpiOsReadPciConfiguration: %u:%u:%u.%u register 0x%x: AML runs in the kernel in this build",
-          PciId->Segment, PciId->Bus, PciId->Device, PciId->Function, Reg);
-    (void)Width;
-    return AE_NOT_IMPLEMENTED;
-#endif
 }
 
 ACPI_STATUS
@@ -679,15 +749,7 @@ AcpiOsWritePciConfiguration(
     UINT64       Value,
     UINT32       Width)
 {
-#if defined(__OSCONFIG_ACPI_INTERPRETER_DEVICED)
     return AcpiPciConfig(PciId, Reg, &Value, Width, 1);
-#else
-    ERROR("AcpiOsWritePciConfiguration: %u:%u:%u.%u register 0x%x: AML runs in the kernel in this build",
-          PciId->Segment, PciId->Bus, PciId->Device, PciId->Function, Reg);
-    (void)Value;
-    (void)Width;
-    return AE_NOT_IMPLEMENTED;
-#endif
 }
 
 ACPI_STATUS
@@ -696,29 +758,16 @@ AcpiOsExecute(
     ACPI_OSD_EXEC_CALLBACK Function,
     void*                  Context)
 {
-#if defined(__OSCONFIG_ACPI_INTERPRETER_DEVICED)
     return AcpiAmlQueueWork(Type, Function, Context);
-#else
-    ERROR("AcpiOsExecute: work of type %u: AML runs in the kernel in this build", Type);
-    (void)Function;
-    (void)Context;
-    return AE_NOT_IMPLEMENTED;
-#endif
 }
 
 void
 AcpiOsWaitEventsComplete(void)
 {
-#if defined(__OSCONFIG_ACPI_INTERPRETER_DEVICED)
+    // ACPICA's SCI handler first, as it may queue more work.
+    AcpiSciWaitIdle();
     AcpiAmlWaitWork();
-#else
-    // AcpiOsExecute queues nothing in this build, so there is nothing to wait for.
-#endif
 }
-
-/******************************************************************************
- * Entry points of later stages. Each fails with an error line.
- *****************************************************************************/
 
 ACPI_STATUS
 AcpiOsInstallInterruptHandler(
@@ -726,10 +775,7 @@ AcpiOsInstallInterruptHandler(
     ACPI_OSD_HANDLER  ServiceRoutine,
     void*             Context)
 {
-    ERROR("AcpiOsInstallInterruptHandler: interrupt %u: the SCI comes with stage A4", InterruptNumber);
-    (void)ServiceRoutine;
-    (void)Context;
-    return AE_NOT_IMPLEMENTED;
+    return AcpiSciInstallHandler(InterruptNumber, ServiceRoutine, Context);
 }
 
 ACPI_STATUS
@@ -737,10 +783,12 @@ AcpiOsRemoveInterruptHandler(
     UINT32            InterruptNumber,
     ACPI_OSD_HANDLER  ServiceRoutine)
 {
-    (void)InterruptNumber;
-    (void)ServiceRoutine;
-    return AE_NOT_EXIST;
+    return AcpiSciRemoveHandler(InterruptNumber, ServiceRoutine);
 }
+
+/******************************************************************************
+ * Entry points that are not built. Each fails with an error line.
+ *****************************************************************************/
 
 ACPI_STATUS
 AcpiOsEnterSleep(
@@ -748,7 +796,7 @@ AcpiOsEnterSleep(
     UINT32 RegaValue,
     UINT32 RegbValue)
 {
-    ERROR("AcpiOsEnterSleep: sleep state %u: sleep comes with stage A4", SleepState);
+    ERROR("AcpiOsEnterSleep: sleep state %u: the kernel enters sleep states itself", SleepState);
     (void)RegaValue;
     (void)RegbValue;
     return AE_NOT_IMPLEMENTED;

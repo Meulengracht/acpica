@@ -39,10 +39,7 @@ AcpiOsInstallSystemMemoryHandler(void);
 /*
  * The calls below are not part of the layer. The program that runs the AML
  * thread implements them (deviced, services/deviced/firmware/acpi), and the
- * layer only calls them in a build where deviced runs the AML interpreter
- * (__OSCONFIG_ACPI_INTERPRETER_DEVICED, cmake/AcpiInterpreter.cmake). In a
- * build where the kernel runs it, the layer answers these entry points with
- * an error instead.
+ * layer calls them for PCI configuration space, deferred work and the SCI.
  */
 
 /**
@@ -88,5 +85,63 @@ AcpiPciConfig(
     UINT64*      value,
     UINT32       width,
     int          write);
+
+/**
+ * @brief Does a port access that falls in a PM1 or GPE event block of the
+ * SCI (services/deviced/firmware/acpi/sci.c). The SCI's fast handler masks
+ * enable bits in hardware, so reads of an enable register answer the value
+ * ACPICA wrote, and writes keep the masked bits off.
+ *
+ * @param address First port of the access.
+ * @param width   Access width in bits (8, 16 or 32).
+ * @param value   The value to write, or receives the value read.
+ * @param write   Non-zero for a write.
+ * @return AE_OK when done, AE_NOT_FOUND when the access is not in an event
+ *         block or the SCI is not set up (the layer then does the access
+ *         itself), AE_AML_ILLEGAL_ADDRESS when it only partly lies in one,
+ *         or AE_ERROR.
+ */
+ACPI_STATUS
+AcpiSciPortAccess(
+    ACPI_IO_ADDRESS address,
+    UINT32          width,
+    UINT32*         value,
+    int             write);
+
+/**
+ * @brief Installs ACPICA's SCI handler (AcpiOsInstallInterruptHandler). The
+ * SCI job runs it each time the SCI fires.
+ *
+ * @param interruptNumber Must be the SCI of the FADT.
+ * @param routine         ACPICA's SCI handler.
+ * @param context         Passed to routine.
+ * @return AE_OK, AE_BAD_PARAMETER for another interrupt or a missing
+ *         routine, AE_ALREADY_EXISTS, or AE_NOT_EXIST when the SCI is not
+ *         set up.
+ */
+ACPI_STATUS
+AcpiSciInstallHandler(
+    UINT32           interruptNumber,
+    ACPI_OSD_HANDLER routine,
+    void*            context);
+
+/**
+ * @brief Removes ACPICA's SCI handler (AcpiOsRemoveInterruptHandler) and
+ * waits until the SCI job no longer runs it.
+ *
+ * @return AE_OK, or AE_NOT_EXIST when that routine is not installed.
+ */
+ACPI_STATUS
+AcpiSciRemoveHandler(
+    UINT32           interruptNumber,
+    ACPI_OSD_HANDLER routine);
+
+/**
+ * @brief Returns when the SCI job does not run ACPICA's SCI handler. Part of
+ * AcpiOsWaitEventsComplete. Returns at once on the SCI job itself and when
+ * there is no SCI.
+ */
+void
+AcpiSciWaitIdle(void);
 
 #endif //!__ACVALIU_H__
