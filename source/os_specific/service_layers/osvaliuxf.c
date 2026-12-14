@@ -32,6 +32,7 @@
 #include <accommon.h>
 #include <acvaliu.h>
 #include <ddk/io.h>
+#include <errno.h>
 #include <os/syslog.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -180,7 +181,10 @@ AcpiOsDeleteSemaphore(
  *
  * Timeout 0 never waits, and ACPI_WAIT_FOREVER (0xFFFF) waits without a
  * limit. Any other value waits until that many milliseconds have passed on
- * the UTC clock, the clock cnd_timedwait counts in.
+ * the monotonic clock. The wait uses usched_cnd_timedwait, which <threads.h>
+ * declares on Vali and which takes a TIME_MONOTONIC deadline. The C11
+ * cnd_timedwait takes a TIME_UTC time, and a change of the wall clock between
+ * two waits of the loop below would end the wait early.
  *
  * @return AE_OK when the units were taken. AE_TIME when they were not
  *         available within the time limit. AE_BAD_PARAMETER for a missing
@@ -202,8 +206,8 @@ AcpiOsWaitSemaphore(
     }
 
     if (Timeout != 0 && Timeout != ACPI_WAIT_FOREVER) {
-        if (timespec_get(&deadline, TIME_UTC) != TIME_UTC) {
-            ERROR("AcpiOsWaitSemaphore: reading the UTC clock failed");
+        if (timespec_get(&deadline, TIME_MONOTONIC) != TIME_MONOTONIC) {
+            ERROR("AcpiOsWaitSemaphore: reading the monotonic clock failed");
             return AE_ERROR;
         }
         deadline.tv_sec  += Timeout / 1000;
@@ -226,15 +230,22 @@ AcpiOsWaitSemaphore(
         }
         if (Timeout == ACPI_WAIT_FOREVER) {
             status = cnd_wait(&semaphore->Signal, &semaphore->Lock);
-        } else {
-            status = cnd_timedwait(&semaphore->Signal, &semaphore->Lock, &deadline);
+            if (status != thrd_success) {
+                ERROR("AcpiOsWaitSemaphore: waiting failed (%i)", status);
+                result = AE_ERROR;
+                break;
+            }
+            continue;
         }
-        if (status == thrd_timedout) {
-            result = AE_TIME;
-            break;
-        }
-        if (status != thrd_success) {
-            ERROR("AcpiOsWaitSemaphore: waiting failed (%i)", status);
+
+        // usched_cnd_timedwait returns -1 with errno ETIME when the deadline
+        // passed, and the mutex is held again in either case.
+        if (usched_cnd_timedwait(&semaphore->Signal, &semaphore->Lock, &deadline) != 0) {
+            if (errno == ETIME) {
+                result = AE_TIME;
+                break;
+            }
+            ERROR("AcpiOsWaitSemaphore: waiting failed (errno %i)", errno);
             result = AE_ERROR;
             break;
         }
